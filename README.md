@@ -1,35 +1,42 @@
-# Dual-Domain Collaborative Encoding (HISurv)
+# HISurv
 
-HISurv is the whole-slide survival prediction framework introduced in *Dual-Domain Collaborative Encoding: Integrating Global Context and Fine Resolution for Whole-Slide Pathology Representation and Cancer Survival Prediction*. It combines fine-resolution patch embeddings with regional spatial context to estimate patient-level survival risk from histopathology whole-slide images (WSIs).
+*Dual-Domain Collaborative Encoding: Integrating Global Context and Fine Resolution for Whole-Slide Pathology Representation and Cancer Survival Prediction*
 
-The goals of this repository are to
+HISurv estimates patient-level survival risk from histopathology whole-slide images (WSIs). It combines the morphology of individual tissue patches with the spatial relationships among regions across a slide.
 
-- help researchers understand and reuse the dual-domain encoding workflow for histopathology WSIs.
-- provide implementations for patch extraction, feature encoding, regional aggregation, and spatial graph construction.
-- provide patient-level partitioning and evaluation scripts for survival prediction experiments.
+## Method overview
 
-## What is HISurv?
-
-HISurv is a graph-based survival prediction framework trained in stages. A frozen pathology encoder produces patch embeddings. A Transformer aggregator learns regional representations from intact and perturbed patch sequences. Within each spatial sub-bag, HISurv groups patches by feature similarity and uses the pretrained aggregator to obtain a super-node embedding for each group. A spatial graph neural network then estimates a Cox risk score from the resulting super-patch graph.
+A frozen pathology encoder represents each patch as a feature vector. In the UNI workflow, a Transformer learns regional representations by comparing intact and perturbed views of the same tissue region. HISurv then groups morphologically similar patches within local neighbourhoods and uses the trained Transformer to represent each group as a graph node. A graph neural network uses the spatial relationships between nodes to estimate a Cox risk score.
 
 ![HISurv framework showing patch encoding, self-supervised regional aggregation, and graph-based survival prediction](data/hisurv-framework.png)<br>
 *Fig. 2. Overview of the Dual-Domain Collaborative Encoding framework.*
 
-## What can we do with HISurv?
-
-HISurv can be used to study how regional spatial context affects survival risk ranking and stratification in histopathology. The manuscript reports patient-level outer five-fold evaluation on five TCGA cancer cohorts and a separate within-cohort evaluation on 100 patients from Peking Union Medical College Hospital (PUMCH).
-
-![Kaplan–Meier curves for the high- and low-risk groups across five TCGA cohorts](data/tcga-survival-stratification.png)<br>
-*Fig. 5. TCGA survival stratification from outer-test predictions using risk thresholds derived from the corresponding training patients.*
-
-## How to build and use a HISurv model?
-
-Prepare the WSIs, a patient-level cohort table, and the weights for the chosen pathology encoder. For the UNI workflow, train the regional aggregator on the training patients in each fold, then freeze it for graph construction. Fit the survival model and select its checkpoint using only the training and inner validation partitions. Evaluate that checkpoint on the held-out test patients.
-
 ![Transformer aggregator architecture with positional embeddings, four encoder layers, global pooling, and an output projection](data/transformer-aggregator.png)<br>
 *Fig. 3. Architecture of the Transformer regional aggregator.*
 
-### Installation
+## Survival prediction and risk stratification
+
+The study evaluated HISurv separately in five cohorts from The Cancer Genome Atlas (TCGA) using patient-level five-fold cross-validation. In each outer fold, the model used a training subset for fitting and an inner validation subset for checkpoint selection. Each patient contributed one outer-test prediction.
+
+The study also evaluated 100 patients with pancreatic ductal adenocarcinoma at Peking Union Medical College Hospital (PUMCH). The models were trained and evaluated within this cohort using HIPT features. Each of the five primary splits included 64 patients for training, 16 for validation and 20 for testing.
+
+![Kaplan–Meier curves for the high- and low-risk groups across five TCGA cohorts](data/tcga-survival-stratification.png)<br>
+*Fig. 5. Kaplan–Meier curves for high- and low-risk groups in the five TCGA cohorts. The groups reflect the outer-test predictions reported in the manuscript.*
+
+## Repository contents
+
+| Directory | Purpose |
+| --- | --- |
+| [01_patch_extraction](01_patch_extraction/) | Identify tissue and extract patches or patch coordinates. |
+| [02_feature_extraction](02_feature_extraction/) | Encode patches with UNI or HIPT Level 1. |
+| [03_aggregation](03_aggregation/) | Train the UNI regional Transformer or aggregate HIPT Level 1 tokens with HIPT Level 2. |
+| [04_superpatch_graph](04_superpatch_graph/) | Group patches and construct spatial graphs. |
+| [05_train_val_test](05_train_val_test/) | Define patient partitions, run survival fitting and testing with an external backend, and calculate concordance statistics. |
+| [shared](shared/) | Load slide data, initialise encoders and process tissue regions. |
+
+The [study-specific scripts](05_train_val_test/server_reference/) document cohort selection, split assignments and experiment settings. They refer to the original computing environment and local study assets. The workflow below uses the entry points in the numbered directories.
+
+## Setup
 
 1. Use a Linux environment with Python 3.9.
 2. Install PyTorch and torchvision for your CUDA setup, along with PyTorch Geometric, OpenSlide and its Python bindings, timm, OpenCV, NumPy, pandas, SciPy, scikit-learn, h5py, Pillow, imageio, PyYAML, tqdm, Matplotlib, nmslib, NetworkX, and lifelines.
@@ -39,27 +46,21 @@ Prepare the WSIs, a patient-level cohort table, and the weights for the chosen p
 export PYTHONPATH="$PWD/shared:$PWD/03_aggregation${PYTHONPATH:+:$PYTHONPATH}"
 ```
 
-Prepare your slide files, encoder weights, and stage-specific YAML configurations. The survival training and testing entry point also requires a separately supplied model backend. The command paths below are examples.
+### Required inputs
 
-### **Overview**
+- **Data and weights.** Supply the WSIs, patient-level survival data and weights for the selected pathology encoder.
+- **Configuration.** The example commands assume that you have created the stage-specific YAML files under `$PWD/configs/` and a `protocol.json` in your run directory. The study configuration files are not bundled with this release.
+- **Survival backend.** The `fit` and `test` commands require a separate model implementation. Pass its root directory to `--backend`. The [training and testing entry point](05_train_val_test/survival_train_test.py) imports the graph loader from `datasets.wsi_dataset`, training and evaluation routines from `utils.core_utils` and `utils.core_funcs`, the Cox loss from `utils.utils_loss`, and the model factory from `utils.utils`. This repository does not include that backend.
 
-Directories `01_patch_extraction/` through `05_train_val_test/` follow the processing stages from WSI preparation to held-out evaluation. Shared data loaders and image processing utilities are under `shared/`.
+## Workflow
 
-### **Key Highlights**
-
-- The UNI and HIPT feature extraction routes have separate entry points.
-- The test command scores the checkpoint selected using the inner validation split.
-- The evaluation helpers calculate Harrell’s C-index and paired within-fold bootstrap intervals from aligned patient predictions.
-
-### **Step 1. Data Preparation and Patch Extraction**
-
-#### 1) **Prepare the Cohort and Patient Partitions**
+### 1. Prepare the cohort and extract patches
 
 Prepare a cohort CSV with one slide per patient and the fields `case_id`, `slide_id`, `survival_days`, and `censorship` (0 for an observed event and 1 for censoring).
 
-Use `eligible_patients()` and `prepare_partitions()` in [`patient_splits.py`](05_train_val_test/patient_splits.py) to validate the cohort and write patient-level train, validation, and test partitions. In the run directory’s `protocol.json`, store the returned metadata under `splits` and specify `input_dim` and the backend settings under `survival`.
+Use `eligible_patients()` in [patient_splits.py](05_train_val_test/patient_splits.py) to check the cohort. Pass the validated cohort, the path to the run directory’s `splits/` subdirectory and a seed to `prepare_partitions()`. The function accepts existing outer test assignments or generates five event-stratified folds. It checks that each patient appears in exactly one outer test fold and that the training, validation and test sets within each split are disjoint.
 
-#### 2) **Extract Patch Coordinates**
+In `protocol.json`, store the returned partition metadata under `splits`. Set `input_dim` at the top level to match the graph node feature dimension and place the backend settings under `survival`.
 
 Run [`a_extract_patches.py`](01_patch_extraction/a_extract_patches.py) to identify tissue regions and extract patch coordinates. Set the input and output roots with `path_base` and `out_base` in the YAML. Use `coords_only: true` to export coordinates without saving patch images.
 
@@ -67,7 +68,9 @@ Run [`a_extract_patches.py`](01_patch_extraction/a_extract_patches.py) to identi
 python 01_patch_extraction/a_extract_patches.py --yml_opt_path "$PWD/configs/patches.yml"
 ```
 
-### **Step 2. Feature Extraction**
+### 2. Extract patch features
+
+Choose the command for your encoder.
 
 | Script | Input settings | Output |
 | --- | --- | --- |
@@ -79,30 +82,31 @@ python 02_feature_extraction/b_extract_features.py --yml_opt_path "$PWD/configs/
 python 02_feature_extraction/b_extract_features_lvl1.py --yml_opt_path "$PWD/configs/hipt_lvl1.yml"
 ```
 
-### **Step 3. Regional Feature Aggregation**
+### 3. Aggregate regional features
 
-- **UNI.** [`train_self_supervised_aggregation.py`](03_aggregation/train_self_supervised_aggregation.py) trains a Transformer aggregator from UNI patch embeddings using an InfoNCE objective. Provide the feature directory for the training patients of the current fold. The selected weights are saved as `aggregator_best.pth`.
-- **HIPT.** [`c_aggregate_features_lvl2.py`](03_aggregation/c_aggregate_features_lvl2.py) reads Level 1 features from `lvl1_feat_dir` and exports regional embeddings and coordinates. Set `model_name: hipt_l2_aggregator` and provide the weights at `ckpt_path_lvl2`.
+**UNI.** [Train the regional Transformer](03_aggregation/train_self_supervised_aggregation.py) with an InfoNCE objective. For each fold, point `--feature_dir` to a directory containing `<slide_id>/20x.pkl` for training patients only. The script splits regions from those patients into training and validation subsets and saves the checkpoint with the lowest validation loss as `aggregator_best.pth`.
 
 ```bash
 python 03_aggregation/train_self_supervised_aggregation.py \
   --feature_dir /path/to/fold_0/train_uni_features --save_dir /path/to/fold_0/aggregator
+```
 
+**HIPT.** [`c_aggregate_features_lvl2.py`](03_aggregation/c_aggregate_features_lvl2.py) reads Level 1 features from `lvl1_feat_dir` and exports regional embeddings and coordinates. Set `model_name: hipt_l2_aggregator` and provide the weights at `ckpt_path_lvl2`.
+
+```bash
 python 03_aggregation/c_aggregate_features_lvl2.py --yml_opt_path "$PWD/configs/hipt_lvl2.yml"
 ```
 
-### **Step 4. Graph Construction and Survival Model Training**
+### 4. Construct super-patch graphs
 
-#### 1) **Construct Super-Patch Graphs**
-
-Run [`d_graph_Construction_Superpatch_extend_edge_local_cluster.py`](04_superpatch_graph/d_graph_Construction_Superpatch_extend_edge_local_cluster.py) to group patches and construct spatial edges. It reads features from `<feature_path>/feature_<dataset>_<tile_size>_<feature_model>_dim_<feature_dim>/` and produces one PyTorch Geometric graph per slide. To use a trained regional aggregator, set `use_aggregator: true` and supply `aggregator_model_path`. Use the same frozen aggregator for all partitions within the fold.
+Run [`d_graph_Construction_Superpatch_extend_edge_local_cluster.py`](04_superpatch_graph/d_graph_Construction_Superpatch_extend_edge_local_cluster.py) to group patches and construct spatial edges. It reads features from `<feature_path>/feature_<dataset>_<tile_size>_<feature_model>_dim_<feature_dim>/` and produces one PyTorch Geometric graph per slide. For the UNI workflow, set `use_aggregator: true` and `aggregation_strategy: aggregator`. Point `aggregator_model_path` to the selected checkpoint. Use the same frozen aggregator for all partitions within the fold and separate graph directories for each fold.
 
 ```bash
 python 04_superpatch_graph/d_graph_Construction_Superpatch_extend_edge_local_cluster.py \
   --yml_opt_path "$PWD/configs/graph.yml"
 ```
 
-#### 2) **Train the Survival Model**
+### 5. Fit and evaluate the survival model
 
 The `fit` phase in [`survival_train_test.py`](05_train_val_test/survival_train_test.py) fits the model on training graphs and selects its checkpoint on the inner validation set. It saves the checkpoint under `release_fits/<split>/`.
 
@@ -112,8 +116,6 @@ python 05_train_val_test/survival_train_test.py fit \
   --graphs /path/to/fold_0/train_val_graphs --backend /path/to/survival_backend
 ```
 
-### **Step 5. Testing and Evaluation**
-
 Run the `test` phase with the same protocol, cohort CSV, and split. Supply the graphs for the held-out patients. The script verifies the selected checkpoint and writes patient risk scores to `test_predictions.csv` and Harrell’s C-index to `test.json`.
 
 ```bash
@@ -122,12 +124,14 @@ python 05_train_val_test/survival_train_test.py test \
   --graphs /path/to/fold_0/test_graphs --backend /path/to/survival_backend
 ```
 
-### **Step 6. Statistical Analysis**
+### 6. Summarise out-of-fold predictions
 
-Use the functions in [`summarize.py`](05_train_val_test/summarize.py) to calculate Harrell’s C-index and paired bootstrap intervals from aligned outer-test predictions. Match the predictions by patient within each outer test fold before making paired comparisons.
+Use [summarize.py](05_train_val_test/summarize.py) to calculate Harrell’s C-index. For paired comparisons, align the methods by patient within each outer test fold and check that follow-up times and event indicators agree. Place HISurv first in the method list to obtain differences in C-index relative to each comparator.
 
----
+The bootstrap resamples patients within each fold and averages the fold-specific C-indices with equal weights. The resulting 95% percentile intervals are conditional on the fitted models.
 
-## Acknowledgement
+For Figure 5, the reported analysis used training-derived risk thresholds for the corresponding outer test folds. The threshold calculation and Kaplan–Meier plotting scripts are outside this release.
+
+## Acknowledgements
 
 The feature extraction workflows use the UNI and HIPT pathology foundation models.
