@@ -1,9 +1,9 @@
-"""R2 survival fitting and held-out evaluation using caller-provided graph files.
+"""Fit and evaluate HISurv on patient-level partitions using precomputed slide graphs.
 
-The fit phase uses only train/validation patients. The test phase reads the
-sealed checkpoint and scores the separate test patients. Both phases require
-the private survival backend. Protocol, clinical CSV and graphs stay with the
-caller. Use a dedicated output directory.
+The fit phase trains on the training split and selects a checkpoint on the
+validation split. The test phase verifies the protocol, cohort and checkpoint
+before scoring the held-out patients. Both phases require a compatible survival
+backend supplied via --backend. See the repository README for its interface.
 """
 
 import argparse
@@ -104,7 +104,7 @@ def main():
     parser.add_argument("--split", required=True, help="Name of a frozen partition")
     parser.add_argument("--clinical", type=Path, required=True, help="Caller-owned cohort CSV")
     parser.add_argument("--graphs", type=Path, required=True, help="Caller-owned graph directory for this phase")
-    parser.add_argument("--backend", type=Path, required=True, help="Path to the private survival backend")
+    parser.add_argument("--backend", type=Path, required=True, help="Directory containing the external survival backend (datasets, models and utils)")
     args = parser.parse_args()
 
     protocol_path = args.run / "protocol.json"
