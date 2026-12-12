@@ -21,7 +21,7 @@ The study evaluated HISurv separately in five cohorts from The Cancer Genome Atl
 The study also evaluated 100 patients with pancreatic ductal adenocarcinoma at Peking Union Medical College Hospital (PUMCH). The models were trained and evaluated within this cohort using HIPT features. Each of the five primary splits included 64 patients for training, 16 for validation and 20 for testing.
 
 ![Kaplan–Meier curves for the high- and low-risk groups across five TCGA cohorts](data/tcga-survival-stratification.png)<br>
-*Fig. 5. Kaplan–Meier curves for high- and low-risk groups in the five TCGA cohorts. The groups reflect the outer-test predictions reported in the manuscript.*
+*Fig. 5. Kaplan–Meier curves for high- and low-risk groups in the five TCGA cohorts. Each test fold used the risk threshold derived from its corresponding training set.*
 
 ## Repository contents
 
@@ -31,10 +31,10 @@ The study also evaluated 100 patients with pancreatic ductal adenocarcinoma at P
 | [02_feature_extraction](02_feature_extraction/) | Encode patches with UNI or HIPT Level 1. |
 | [03_aggregation](03_aggregation/) | Train the UNI regional Transformer or aggregate HIPT Level 1 tokens with HIPT Level 2. |
 | [04_superpatch_graph](04_superpatch_graph/) | Group patches and construct spatial graphs. |
-| [05_train_val_test](05_train_val_test/) | Define patient partitions, run survival fitting and testing with an external backend, and calculate concordance statistics. |
+| [05_train_val_test](05_train_val_test/) | Partition patients, fit and evaluate survival models, and calculate concordance statistics. |
 | [shared](shared/) | Load slide data, initialise encoders and process tissue regions. |
 
-The [study-specific scripts](05_train_val_test/server_reference/) document cohort selection, split assignments and experiment settings. They refer to the original computing environment and local study assets. The workflow below uses the entry points in the numbered directories.
+The [study-specific scripts](05_train_val_test/server_reference/) document cohort selection, split assignments and experiment settings.
 
 ## Setup
 
@@ -45,12 +45,6 @@ The [study-specific scripts](05_train_val_test/server_reference/) document cohor
 ```bash
 export PYTHONPATH="$PWD/shared:$PWD/03_aggregation${PYTHONPATH:+:$PYTHONPATH}"
 ```
-
-### Required inputs
-
-- **Data and weights.** Supply the WSIs, patient-level survival data and weights for the selected pathology encoder.
-- **Configuration.** The example commands assume that you have created the stage-specific YAML files under `$PWD/configs/` and a `protocol.json` in your run directory. The study configuration files are not bundled with this release.
-- **Survival backend.** The `fit` and `test` commands require a separate model implementation. Pass its root directory to `--backend`. The [training and testing entry point](05_train_val_test/survival_train_test.py) imports the graph loader from `datasets.wsi_dataset`, training and evaluation routines from `utils.core_utils` and `utils.core_funcs`, the Cox loss from `utils.utils_loss`, and the model factory from `utils.utils`. This repository does not include that backend.
 
 ## Workflow
 
@@ -69,8 +63,6 @@ python 01_patch_extraction/a_extract_patches.py --yml_opt_path "$PWD/configs/pat
 ```
 
 ### 2. Extract patch features
-
-Choose the command for your encoder.
 
 | Script | Input settings | Output |
 | --- | --- | --- |
@@ -108,7 +100,7 @@ python 04_superpatch_graph/d_graph_Construction_Superpatch_extend_edge_local_clu
 
 ### 5. Fit and evaluate the survival model
 
-The `fit` phase in [`survival_train_test.py`](05_train_val_test/survival_train_test.py) fits the model on training graphs and selects its checkpoint on the inner validation set. It saves the checkpoint under `release_fits/<split>/`.
+[`survival_train_test.py`](05_train_val_test/survival_train_test.py) trains the model on the training graphs, selects a checkpoint on the inner validation set and saves it under `release_fits/<split>/`. Set `--backend` to the directory containing the `datasets`, `models` and `utils` modules.
 
 ```bash
 python 05_train_val_test/survival_train_test.py fit \
@@ -128,9 +120,7 @@ python 05_train_val_test/survival_train_test.py test \
 
 Use [summarize.py](05_train_val_test/summarize.py) to calculate Harrell’s C-index. For paired comparisons, align the methods by patient within each outer test fold and check that follow-up times and event indicators agree. Place HISurv first in the method list to obtain differences in C-index relative to each comparator.
 
-The bootstrap resamples patients within each fold and averages the fold-specific C-indices with equal weights. The resulting 95% percentile intervals are conditional on the fitted models.
-
-For Figure 5, the reported analysis used training-derived risk thresholds for the corresponding outer test folds. The threshold calculation and Kaplan–Meier plotting scripts are outside this release.
+With predictions fixed, each bootstrap replicate resamples patients within folds and averages the fold-specific C-indices with equal weights. The 2.5th and 97.5th percentiles give the 95% confidence interval.
 
 ## Acknowledgements
 
