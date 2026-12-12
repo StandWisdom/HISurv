@@ -128,7 +128,7 @@ def prepare():
         settings.pop("save_dir", None)
         protocol = {
             "cohort": name,
-            "scope": "HISurv arm on a feature-backed TCGA cohort; Table I comparators require configuration verification",
+            "scope": "HISurv arm on a feature-backed TCGA cohort",
             "patient_selection": "One available UNI slide per eligible TCGA patient, lexicographic slide ID",
             "feature_root": str(features),
             "patient_counts": dict(report),
